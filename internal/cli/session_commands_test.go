@@ -14,14 +14,12 @@ import (
 )
 
 func TestParseEndArgsUsesLeadingTimeArgument(t *testing.T) {
-	base := time.Date(2026, 5, 22, 14, 30, 0, 0, time.Local)
-
-	endedAt, note, err := parseEndArgs("", []string{"8", "wrapped", "up"}, base)
+	timeInput, note, err := parseEndArgs("", []string{"8", "wrapped", "up"})
 	if err != nil {
 		t.Fatalf("parseEndArgs() error = %v", err)
 	}
-	if got, want := endedAt.Format("15:04"), "08:00"; got != want {
-		t.Fatalf("endedAt = %s, want %s", got, want)
+	if timeInput != "8" {
+		t.Fatalf("timeInput = %q, want %q", timeInput, "8")
 	}
 	if note != "wrapped up" {
 		t.Fatalf("note = %q, want %q", note, "wrapped up")
@@ -29,14 +27,12 @@ func TestParseEndArgsUsesLeadingTimeArgument(t *testing.T) {
 }
 
 func TestParseEndArgsUsesAtFlagBeforeLeadingArgument(t *testing.T) {
-	base := time.Date(2026, 5, 22, 14, 30, 0, 0, time.Local)
-
-	endedAt, note, err := parseEndArgs("1402", []string{"8", "wrapped", "up"}, base)
+	timeInput, note, err := parseEndArgs("1402", []string{"8", "wrapped", "up"})
 	if err != nil {
 		t.Fatalf("parseEndArgs() error = %v", err)
 	}
-	if got, want := endedAt.Format("15:04"), "14:02"; got != want {
-		t.Fatalf("endedAt = %s, want %s", got, want)
+	if timeInput != "1402" {
+		t.Fatalf("timeInput = %q, want %q", timeInput, "1402")
 	}
 	if note != "8 wrapped up" {
 		t.Fatalf("note = %q, want %q", note, "8 wrapped up")
@@ -44,17 +40,21 @@ func TestParseEndArgsUsesAtFlagBeforeLeadingArgument(t *testing.T) {
 }
 
 func TestParseEndArgsKeepsNonTimeLeadingArgumentAsNote(t *testing.T) {
-	base := time.Date(2026, 5, 22, 14, 30, 0, 0, time.Local)
-
-	endedAt, note, err := parseEndArgs("", []string{"wrapped", "up"}, base)
+	timeInput, note, err := parseEndArgs("", []string{"wrapped", "up"})
 	if err != nil {
 		t.Fatalf("parseEndArgs() error = %v", err)
 	}
-	if !endedAt.Equal(base) {
-		t.Fatalf("endedAt = %s, want %s", endedAt, base)
+	if timeInput != "" {
+		t.Fatalf("timeInput = %q, want empty", timeInput)
 	}
 	if note != "wrapped up" {
 		t.Fatalf("note = %q, want %q", note, "wrapped up")
+	}
+}
+
+func TestParseEndArgsRejectsInvalidAtFlag(t *testing.T) {
+	if _, _, err := parseEndArgs("nope", nil); err == nil {
+		t.Fatalf("parseEndArgs() error = nil, want invalid time")
 	}
 }
 

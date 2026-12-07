@@ -170,6 +170,21 @@ An explicit reference time can also correct an older overrun:
 work end 1530 --at-target
 ```
 
+### Forgotten sessions
+
+A session left running overnight or over the weekend can be ended without
+typing the date. A bare time refers to the session's start day; more precisely,
+to its first occurrence after the start, so a night shift ending at `0600`
+lands on the next day:
+
+```bash
+work end 1630          # Friday's session ends Friday 16:30
+work end --at-target   # ends at the start day's target
+```
+
+`work end` without a time refuses sessions that have been running for more
+than 24 hours, and `work status` points them out.
+
 Show the weekly projection with:
 
 ```bash

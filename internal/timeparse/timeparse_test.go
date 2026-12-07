@@ -56,3 +56,22 @@ func TestParseWorkDurationRejectsInvalidInput(t *testing.T) {
 		})
 	}
 }
+
+func TestParseEndTimeResolvesBareTimeAfterStart(t *testing.T) {
+	start := time.Date(2026, 12, 4, 8, 12, 0, 0, time.Local)
+	tests := map[string]string{
+		"1630":             "2026-12-04 16:30",
+		"8:12":             "2026-12-04 08:12",
+		"0600":             "2026-12-05 06:00",
+		"2026-12-07 09:00": "2026-12-07 09:00",
+	}
+	for input, want := range tests {
+		got, err := ParseEndTime(input, start)
+		if err != nil {
+			t.Fatalf("ParseEndTime(%q): %v", input, err)
+		}
+		if got.Format("2006-01-02 15:04") != want {
+			t.Fatalf("ParseEndTime(%q) = %s, want %s", input, got.Format("2006-01-02 15:04"), want)
+		}
+	}
+}
