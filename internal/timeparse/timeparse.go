@@ -61,10 +61,36 @@ func ParseStartTime(input string, base time.Time) (time.Time, error) {
 	if input == "" {
 		return base, nil
 	}
+	if parsed, ok := parseDateTime(input, base.Location()); ok {
+		return parsed, nil
+	}
+	hour, minute, err := parseClock(input)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return atClock(base, hour, minute), nil
+}
 
-	location := base.Location()
-	date := time.Date(base.Year(), base.Month(), base.Day(), 0, 0, 0, 0, location)
+// ParseEndTime parses an end time for a session that started at start.
+// Bare times resolve to their first occurrence at or after start, so a
+// forgotten session ends on its own day and a night shift on the next one.
+func ParseEndTime(input string, start time.Time) (time.Time, error) {
+	input = strings.TrimSpace(input)
+	if parsed, ok := parseDateTime(input, start.Location()); ok {
+		return parsed, nil
+	}
+	hour, minute, err := parseClock(input)
+	if err != nil {
+		return time.Time{}, err
+	}
+	end := atClock(start, hour, minute)
+	if end.Before(start) {
+		end = atClock(start.AddDate(0, 0, 1), hour, minute)
+	}
+	return end, nil
+}
 
+func parseDateTime(input string, location *time.Location) (time.Time, bool) {
 	for _, layout := range []string{
 		"2006-01-02 15:04",
 		"2006-01-02 1504",
@@ -72,54 +98,46 @@ func ParseStartTime(input string, base time.Time) (time.Time, error) {
 		time.RFC3339,
 	} {
 		if parsed, err := time.ParseInLocation(layout, input, location); err == nil {
-			return parsed, nil
+			return parsed, true
 		}
 	}
-
-	if strings.Contains(input, ":") {
-		parts := strings.Split(input, ":")
-		if len(parts) != 2 {
-			return time.Time{}, fmt.Errorf("invalid time %q", input)
-		}
-		hour, err := strconv.Atoi(parts[0])
-		if err != nil {
-			return time.Time{}, fmt.Errorf("invalid hour in %q", input)
-		}
-		minute, err := strconv.Atoi(parts[1])
-		if err != nil {
-			return time.Time{}, fmt.Errorf("invalid minute in %q", input)
-		}
-		return withClock(date, hour, minute, input)
-	}
-
-	if digitsOnly.MatchString(input) {
-		n, err := strconv.Atoi(input)
-		if err != nil {
-			return time.Time{}, fmt.Errorf("invalid time %q", input)
-		}
-
-		var hour, minute int
-		switch len(input) {
-		case 1, 2:
-			hour = n
-		case 3:
-			hour = n / 100
-			minute = n % 100
-		case 4:
-			hour = n / 100
-			minute = n % 100
-		default:
-			return time.Time{}, fmt.Errorf("invalid time %q", input)
-		}
-		return withClock(date, hour, minute, input)
-	}
-
-	return time.Time{}, fmt.Errorf("invalid time %q", input)
+	return time.Time{}, false
 }
 
-func withClock(date time.Time, hour, minute int, original string) (time.Time, error) {
-	if hour < 0 || hour > 23 || minute < 0 || minute > 59 {
-		return time.Time{}, fmt.Errorf("invalid time %q", original)
+func parseClock(input string) (int, int, error) {
+	var hour, minute int
+	switch {
+	case strings.Contains(input, ":"):
+		parts := strings.Split(input, ":")
+		if len(parts) != 2 {
+			return 0, 0, fmt.Errorf("invalid time %q", input)
+		}
+		var err error
+		if hour, err = strconv.Atoi(parts[0]); err != nil {
+			return 0, 0, fmt.Errorf("invalid hour in %q", input)
+		}
+		if minute, err = strconv.Atoi(parts[1]); err != nil {
+			return 0, 0, fmt.Errorf("invalid minute in %q", input)
+		}
+	case digitsOnly.MatchString(input):
+		n, err := strconv.Atoi(input)
+		if err != nil {
+			return 0, 0, fmt.Errorf("invalid time %q", input)
+		}
+		if len(input) <= 2 {
+			hour = n
+		} else {
+			hour, minute = n/100, n%100
+		}
+	default:
+		return 0, 0, fmt.Errorf("invalid time %q", input)
 	}
-	return time.Date(date.Year(), date.Month(), date.Day(), hour, minute, 0, 0, date.Location()), nil
+	if hour < 0 || hour > 23 || minute < 0 || minute > 59 {
+		return 0, 0, fmt.Errorf("invalid time %q", input)
+	}
+	return hour, minute, nil
+}
+
+func atClock(day time.Time, hour, minute int) time.Time {
+	return time.Date(day.Year(), day.Month(), day.Day(), hour, minute, 0, 0, day.Location())
 }

@@ -195,7 +195,7 @@ func endCmd() *cobra.Command {
 			if opts.atTarget && cmd.Flags().Changed("use-overtime") {
 				return fmt.Errorf("use --at-target to finish at today's target, or --use-overtime=<duration> to use a specific amount")
 			}
-			endedAt, note, err := parseEndArgs(opts.at, args, time.Now())
+			timeInput, note, err := parseEndArgs(opts.at, args)
 			if err != nil {
 				return err
 			}
@@ -206,19 +206,24 @@ func endCmd() *cobra.Command {
 			defer store.Close()
 
 			ctx := context.Background()
+			running, err := store.RunningSession(ctx)
+			if err != nil {
+				return err
+			}
+			if running == nil {
+				return fmt.Errorf("no session is running; use `work start`")
+			}
+			toTarget := opts.atTarget || opts.useOvertime == "auto"
+			endedAt, err := resolveEndTime(timeInput, *running, time.Now(), toTarget)
+			if err != nil {
+				return err
+			}
 			actualEndedAt := endedAt
 			displayedEndedAt := endedAt
 			var overtimeInfo *overtimeEndInfo
 			var targetInfo *targetEndInfo
 			if opts.atTarget || opts.useOvertime != "" {
-				running, err := store.RunningSession(ctx)
-				if err != nil {
-					return err
-				}
-				if running == nil {
-					return fmt.Errorf("no session is running; use `work start`")
-				}
-				if opts.atTarget || opts.useOvertime == "auto" {
+				if toTarget {
 					info, err := targetEndForSession(ctx, store, *running, endedAt)
 					if err != nil {
 						return err
@@ -323,9 +328,6 @@ func targetEndForSession(ctx context.Context, store *db.Store, running db.Sessio
 	}
 	if referenceEnd.Before(running.StartedAt) {
 		return targetEndInfo{}, fmt.Errorf("end time cannot be before start time")
-	}
-	if !calendar.DayStart(referenceEnd).Equal(calendar.DayStart(running.StartedAt)) {
-		return targetEndInfo{}, fmt.Errorf("--at-target requires the running session to start and end on the same day")
 	}
 	schedule, err := store.ProjectSchedule(ctx, running.ProjectID.Int64)
 	if err != nil {
@@ -464,19 +466,45 @@ func overtimeForEnd(ctx context.Context, store *db.Store, running db.Session, en
 	}, nil
 }
 
-func parseEndArgs(at string, args []string, base time.Time) (time.Time, string, error) {
-	noteArgs := args
+// parseEndArgs splits `work end` arguments into the raw end time and the note.
+// The time stays unresolved because bare times depend on the running session.
+func parseEndArgs(at string, args []string) (string, string, error) {
+	at = strings.TrimSpace(at)
 	if at == "" && len(args) > 0 {
-		if endedAt, err := timeparse.ParseStartTime(args[0], base); err == nil {
-			return endedAt, strings.Join(args[1:], " "), nil
+		if _, err := timeparse.ParseStartTime(args[0], time.Now()); err == nil {
+			return args[0], strings.Join(args[1:], " "), nil
 		}
 	}
-
-	endedAt, err := timeparse.ParseStartTime(at, base)
-	if err != nil {
-		return time.Time{}, "", err
+	if at != "" {
+		if _, err := timeparse.ParseStartTime(at, time.Now()); err != nil {
+			return "", "", err
+		}
 	}
-	return endedAt, strings.Join(noteArgs, " "), nil
+	return at, strings.Join(args, " "), nil
+}
+
+// forgottenSessionAge is how long a session may run before `work end` without
+// a time is treated as a forgotten session instead of ending it now.
+const forgottenSessionAge = 24 * time.Hour
+
+func resolveEndTime(input string, running db.Session, now time.Time, toTarget bool) (time.Time, error) {
+	if input == "" {
+		if !toTarget && now.Sub(running.StartedAt) > forgottenSessionAge {
+			return time.Time{}, fmt.Errorf(
+				"session has been running since %s; give the end time (e.g. `work end 1630`, which uses the start day) or use `work end --at-target`",
+				formatDateTime(running.StartedAt),
+			)
+		}
+		return now, nil
+	}
+	endedAt, err := timeparse.ParseEndTime(input, running.StartedAt)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if endedAt.After(now) && endedAt.After(calendar.DayStart(running.StartedAt).AddDate(0, 0, 1)) {
+		return time.Time{}, fmt.Errorf("end time %s is in the future", formatDateTime(endedAt))
+	}
+	return endedAt, nil
 }
 
 func statusCmd() *cobra.Command {
@@ -538,8 +566,14 @@ func statusCmd() *cobra.Command {
 			lines := []string{
 				badgeLine("running", formatDuration(now.Sub(running.StartedAt))),
 			}
+			if running.StartedAt.Before(calendar.DayStart(now)) {
+				lines = append(lines, line("since", formatDateTime(running.StartedAt)))
+			}
 			lines = appendTargetStatusLine(lines, target, today.Work, now, true)
 			printBlock(lines...)
+			if now.Sub(running.StartedAt) > forgottenSessionAge {
+				printMuted("forgot to end it? `work end 1630` uses the start day, `work end --at-target` ends at its target")
+			}
 			printTodayProjects(today.Sessions, now)
 			if err := printStatusWeek(ctx, store, today, running, now); err != nil {
 				return err
